@@ -77,9 +77,6 @@ class DocumentTextCreatePayload(BaseModel):
         return value
 
 
-DEFAULT_REF_TEMPLATE_SWAGGER_2_0 = "#/definitions/{model}"
-
-
 class DocumentTextUpdate(BaseModel):
     name: str | None = None
     text: str | None = None
@@ -474,12 +471,14 @@ class DocumentAddByFileApi(DatasetApiResource):
 class DeprecatedDocumentAddByFileApi(DatasetApiResource):
     """Deprecated resource alias for document file creation."""
 
-    @service_api_ns.doc("create_document_by_file_deprecated")
-    @service_api_ns.doc(deprecated=True)
-    @service_api_ns.doc(
-        description=(
-            "Deprecated legacy alias for creating a new document by uploading a file. "
-            "Use /datasets/{dataset_id}/document/create-by-file instead."
+        if not current_user:
+            raise ValueError("current_user is required")
+        upload_file = FileService(db.engine).upload_file(
+            filename=file.filename,
+            content=file.stream.read(),
+            mimetype=file.mimetype,
+            user=current_user,
+            source="datasets",
         )
     )
     @service_api_ns.doc(params={"dataset_id": "Dataset ID"})
@@ -539,7 +538,7 @@ def _update_document_by_file(tenant_id: str, dataset_id: UUID, document_id: UUID
         try:
             upload_file = FileService(db.engine).upload_file(
                 filename=file.filename,
-                content=file.read(),
+                content=file.stream.read(),
                 mimetype=file.mimetype,
                 user=current_user,
                 source="datasets",
