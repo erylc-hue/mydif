@@ -244,7 +244,7 @@ class TestAdvancedChatGenerateTaskPipeline:
         assert pipeline._workflow_run_id == "run-id"
         assert responses == ["started"]
 
-    def test_message_end_to_stream_response_strips_annotation_reply(self):
+    def test_message_end_to_stream_response_preserves_annotation_reply(self):
         pipeline = _make_pipeline()
         pipeline._task_state.metadata.annotation_reply = AnnotationReply(
             id="ann",
@@ -253,7 +253,13 @@ class TestAdvancedChatGenerateTaskPipeline:
 
         response = pipeline._message_end_to_stream_response()
 
-        assert "annotation_reply" not in response.metadata
+        # annotation_reply must be preserved so the frontend can detect annotation hits
+        # and clear the "stop responding" state on message_end. Stripping it here was the
+        # root cause of the chatflow stop-button-stuck-on-annotation-hit bug.
+        assert response.metadata["annotation_reply"] == {
+            "id": "ann",
+            "account": {"id": "acc", "name": "acc"},
+        }
 
     def test_handle_output_moderation_chunk_publishes_stop(self):
         pipeline = _make_pipeline()
