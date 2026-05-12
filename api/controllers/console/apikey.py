@@ -17,7 +17,6 @@ from models.enums import ApiTokenType
 from models.model import ApiToken, App
 from services.api_token_service import ApiTokenCache
 
-from . import console_ns
 from .wraps import account_initialization_required, edit_permission_required, setup_required
 
 
@@ -54,7 +53,7 @@ def _get_resource(resource_id, tenant_id, resource_model):
         ).scalar_one_or_none()
 
     if resource is None:
-        flask_restx.abort(HTTPStatus.NOT_FOUND, message=f"{resource_model.__name__} not found.")
+        raise NotFound(description=f"{resource_model.__name__} not found.")
 
     return resource
 
@@ -95,6 +94,8 @@ class BaseApiKeyListResource(Resource):
             )
             or 0
         )
+        .first()
+    )
 
         if current_key_count >= self.max_keys:
             flask_restx.abort(
