@@ -1,4 +1,5 @@
 import logging
+from typing import Any, cast
 from datetime import datetime
 from typing import Any
 
@@ -239,6 +240,7 @@ class InstalledAppsListApi(Resource):
             # todo: position
             recommended_app.install_count += 1
 
+            tenant_id = cast(str, current_tenant_id)
             new_installed_app = InstalledApp(
                 app_id=payload.app_id,
                 tenant_id=current_tenant_id,
