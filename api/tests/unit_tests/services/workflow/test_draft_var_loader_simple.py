@@ -158,9 +158,9 @@ class TestDraftVarLoaderSimple:
             node_id="test-node-id",
             name="test_file",
             description="test file description",
+            variable_file=variable_file,
         )
         draft_var._set_selector(["test-node-id", "test_file"])
-        draft_var.variable_file = variable_file
 
         persisted_file = File(
             file_id="file-1",
