@@ -3,6 +3,10 @@ from typing import Any
 
 from flask import request
 from flask_restx import Resource
+from pydantic import BaseModel, Field, TypeAdapter
+
+from constants import HIDDEN_VALUE
+from fields.api_based_extension_fields import APIBasedExtensionList, APIBasedExtensionResponse
 from pydantic import BaseModel, Field, TypeAdapter, field_validator
 
 from constants import HIDDEN_VALUE
@@ -18,14 +22,18 @@ from .wraps import account_initialization_required, setup_required
 
 
 class CodeBasedExtensionQuery(BaseModel):
-    module: str
+    module: str = Field(description="Extension module name")
 
 
-class APIBasedExtensionPayload(BaseModel):
+class CodeBasedExtensionData(BaseModel):
     name: str = Field(description="Extension name")
-    api_endpoint: str = Field(description="API endpoint URL")
-    api_key: str = Field(description="API key for authentication")
+    label: dict[str, Any] | None = Field(default=None, description="Extension label")
+    form_schema: list[dict[str, Any]] | None = Field(default=None, description="Extension form schema")
 
+
+class CodeBasedExtensionResponse(BaseModel):
+    module: str = Field(description="Module name")
+    data: list[CodeBasedExtensionData] = Field(description="Extension data")
 
 class CodeBasedExtensionResponse(ResponseModel):
     module: str = Field(description="Module name")
