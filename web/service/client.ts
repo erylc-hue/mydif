@@ -1,5 +1,6 @@
 import type { ContractRouterClient } from '@orpc/contract'
 import type { JsonifiedClient } from '@orpc/openapi-client'
+import type { RouterUtils } from '@orpc/tanstack-query'
 import type { Tag } from '@/contract/console/tags'
 import { createORPCClient, onError } from '@orpc/client'
 import { OpenAPILink } from '@orpc/openapi-client/fetch'
@@ -17,9 +18,11 @@ import {
 import { isClient } from '@/utils/client'
 import { request } from './base'
 
-const getMarketplaceHeaders = () => new Headers({
-  'X-Dify-Version': !IS_MARKETPLACE ? APP_VERSION : '999.0.0',
-})
+function getMarketplaceHeaders() {
+  return new Headers({
+    'X-Dify-Version': !IS_MARKETPLACE ? APP_VERSION : '999.0.0',
+  })
+}
 
 function isURL(path: string) {
   try {
@@ -65,6 +68,9 @@ const marketplaceLink = new OpenAPILink(marketplaceRouterContract, {
 export const marketplaceClient: JsonifiedClient<ContractRouterClient<typeof marketplaceRouterContract>> = createORPCClient(marketplaceLink)
 export const marketplaceQuery = createTanstackQueryUtils(marketplaceClient, { path: ['marketplace'] })
 
+const APP_DEPLOY_SOURCE_APPS_PAGE_SIZE = 100
+const APP_DEPLOY_READINESS_RETRY_DELAYS = [0, 300, 700, 1200]
+
 const consoleLink = new OpenAPILink(consoleRouterContract, {
   url: getBaseURL(API_PREFIX),
   fetch: (input, init) => {
@@ -86,7 +92,7 @@ const consoleLink = new OpenAPILink(consoleRouterContract, {
 
 export const consoleClient: JsonifiedClient<ContractRouterClient<typeof consoleRouterContract>> = createORPCClient(consoleLink)
 
-export const consoleQuery = createTanstackQueryUtils(consoleClient, {
+export const consoleQuery: RouterUtils<typeof consoleClient> = createTanstackQueryUtils(consoleClient, {
   path: ['console'],
   experimental_defaults: {
     tags: {
@@ -132,6 +138,340 @@ export const consoleQuery = createTanstackQueryUtils(consoleClient, {
               },
               (oldTags: Tag[] | undefined) => oldTags?.filter(tag => tag.id !== variables.params.tagId),
             )
+          },
+        },
+      },
+    },
+    enterprise: {
+      appDeploy: {
+        createAppInstance: {
+          mutationOptions: {
+            onSuccess: async (data, _variables, _result, context) => {
+              if (data.appInstanceId) {
+                for (const delay of APP_DEPLOY_READINESS_RETRY_DELAYS) {
+                  if (delay > 0)
+                    await new Promise(resolve => setTimeout(resolve, delay))
+
+                  const listResponse = await context.client
+                    .fetchQuery(consoleQuery.enterprise.appDeploy.listAppInstances.queryOptions({
+                      input: {
+                        query: {
+                          pageNumber: 1,
+                          resultsPerPage: APP_DEPLOY_SOURCE_APPS_PAGE_SIZE,
+                        },
+                      },
+                    }))
+                    .catch(() => undefined)
+
+                  if (listResponse?.data?.some(app => app.id === data.appInstanceId))
+                    break
+                }
+              }
+
+              await context.client.invalidateQueries({
+                queryKey: consoleQuery.enterprise.appDeploy.listAppInstances.key({ type: 'query' }),
+              })
+            },
+          },
+        },
+        updateAppInstance: {
+          mutationOptions: {
+            onSuccess: (_data, variables, _result, context) => {
+              const appInstanceId = variables.params.appInstanceId
+              return Promise.all([
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.listAppInstances.key({ type: 'query' }),
+                }),
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.getAppInstanceOverview.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.getAppInstanceSettings.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+              ])
+            },
+          },
+        },
+        deleteAppInstance: {
+          mutationOptions: {
+            onSuccess: (_data, variables, _result, context) => {
+              const appInstanceId = variables.params.appInstanceId
+              ;[
+                consoleQuery.enterprise.appDeploy.getAppInstanceOverview.key({
+                  type: 'query',
+                  input: { params: { appInstanceId } },
+                }),
+                consoleQuery.enterprise.appDeploy.getAppInstanceSettings.key({
+                  type: 'query',
+                  input: { params: { appInstanceId } },
+                }),
+                consoleQuery.enterprise.appDeploy.listRuntimeInstances.key({
+                  type: 'query',
+                  input: { params: { appInstanceId } },
+                }),
+                consoleQuery.enterprise.appDeploy.listReleases.key({
+                  type: 'query',
+                  input: { params: { appInstanceId } },
+                }),
+                consoleQuery.enterprise.appDeploy.getAppInstanceAccess.key({
+                  type: 'query',
+                  input: { params: { appInstanceId } },
+                }),
+                consoleQuery.enterprise.appDeploy.getEnvironmentAccessPolicy.key({
+                  type: 'query',
+                  input: { params: { appInstanceId } },
+                }),
+              ].forEach(queryKey => context.client.removeQueries({ queryKey }))
+
+              return context.client.invalidateQueries({
+                queryKey: consoleQuery.enterprise.appDeploy.listAppInstances.key({ type: 'query' }),
+              })
+            },
+          },
+        },
+        createRelease: {
+          mutationOptions: {
+            onSuccess: (_data, variables, _result, context) => {
+              const appInstanceId = variables.params.appInstanceId
+              return Promise.all([
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.listReleases.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.getAppInstanceOverview.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+              ])
+            },
+          },
+        },
+        createDeployment: {
+          mutationOptions: {
+            onSuccess: (_data, variables, _result, context) => {
+              const appInstanceId = variables.params.appInstanceId
+              return Promise.all([
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.listAppInstances.key({ type: 'query' }),
+                }),
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.getAppInstanceOverview.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.listRuntimeInstances.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.listReleases.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.getAppInstanceAccess.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+              ])
+            },
+          },
+        },
+        cancelRuntimeDeployment: {
+          mutationOptions: {
+            onSuccess: (_data, variables, _result, context) => {
+              const appInstanceId = variables.params.appInstanceId
+              return Promise.all([
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.listAppInstances.key({ type: 'query' }),
+                }),
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.getAppInstanceOverview.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.listRuntimeInstances.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.listReleases.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.getAppInstanceAccess.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+              ])
+            },
+          },
+        },
+        undeployRuntimeInstance: {
+          mutationOptions: {
+            onSuccess: (_data, variables, _result, context) => {
+              const appInstanceId = variables.params.appInstanceId
+              return Promise.all([
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.listAppInstances.key({ type: 'query' }),
+                }),
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.getAppInstanceOverview.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.listRuntimeInstances.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.listReleases.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.getAppInstanceAccess.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+              ])
+            },
+          },
+        },
+        createDeveloperApiKey: {
+          mutationOptions: {
+            onSuccess: (_data, variables, _result, context) => {
+              const appInstanceId = variables.params.appInstanceId
+              return Promise.all([
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.getAppInstanceOverview.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.getAppInstanceAccess.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+              ])
+            },
+          },
+        },
+        deleteDeveloperApiKey: {
+          mutationOptions: {
+            onSuccess: (_data, variables, _result, context) => {
+              const appInstanceId = variables.params.appInstanceId
+              return Promise.all([
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.getAppInstanceOverview.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.getAppInstanceAccess.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+              ])
+            },
+          },
+        },
+        updateAccessChannels: {
+          mutationOptions: {
+            onSuccess: (_data, variables, _result, context) => {
+              const appInstanceId = variables.params.appInstanceId
+              return Promise.all([
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.getAppInstanceOverview.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.getAppInstanceAccess.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+              ])
+            },
+          },
+        },
+        updateDeveloperApi: {
+          mutationOptions: {
+            onSuccess: (_data, variables, _result, context) => {
+              const appInstanceId = variables.params.appInstanceId
+              return Promise.all([
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.getAppInstanceOverview.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.getAppInstanceAccess.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+              ])
+            },
+          },
+        },
+        updateEnvironmentAccessPolicy: {
+          mutationOptions: {
+            onSuccess: (_data, variables, _result, context) => {
+              const { appInstanceId, environmentId } = variables.params
+              return Promise.all([
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.getAppInstanceAccess.key({
+                    type: 'query',
+                    input: { params: { appInstanceId } },
+                  }),
+                }),
+                context.client.invalidateQueries({
+                  queryKey: consoleQuery.enterprise.appDeploy.getEnvironmentAccessPolicy.key({
+                    type: 'query',
+                    input: {
+                      params: {
+                        appInstanceId,
+                        environmentId,
+                      },
+                    },
+                  }),
+                }),
+              ])
+            },
           },
         },
       },
