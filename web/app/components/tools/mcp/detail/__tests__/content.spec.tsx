@@ -33,6 +33,7 @@ vi.mock('@/service/use-tools', () => ({
     data: mockToolsData,
     isFetching: mockIsFetching,
   }),
+  useInvalidateAllMCPTools: () => mockInvalidateAllMCPTools,
   useInvalidateMCPTools: () => mockInvalidateMCPTools,
   useInvalidateAllMCPTools: () => mockInvalidateAllMCPTools,
   useUpdateMCPTools: () => ({
